@@ -15,6 +15,9 @@ namespace ChampionsLeagueSimulatorAPI.Controllers;
 [Route("api/[controller]")]
 public class CompetitionTeamsController : ControllerBase
 {
+    // Fixtures grow with the square of this number.
+    private const int MaxTeamsPerCompetition = 100;
+
     private readonly AppDbContext _context;
     private readonly DrawService _drawService;
     private readonly ILogger<CompetitionTeamsController> _logger;
@@ -82,6 +85,14 @@ public class CompetitionTeamsController : ControllerBase
                 return Conflict(new
                 {
                     message = "Team already exists in this competition."
+                });
+
+            var registered = await _context.CompetitionTeams.CountAsync(ct =>
+                ct.CompetitionId == request.CompetitionId);
+            if (registered >= MaxTeamsPerCompetition)
+                return Conflict(new
+                {
+                    message = $"A competition cannot have more than {MaxTeamsPerCompetition} clubs."
                 });
 
             _context.CompetitionTeams.Add(new CompetitionTeam

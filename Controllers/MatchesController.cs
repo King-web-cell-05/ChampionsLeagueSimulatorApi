@@ -16,6 +16,8 @@ namespace ChampionsLeagueSimulatorAPI.Controllers;
 [Route("api/[controller]")]
 public class MatchesController : ControllerBase
 {
+    private const int MaxScore = 99;
+
     private readonly AppDbContext _context;
 
     public MatchesController(AppDbContext context)
@@ -315,11 +317,13 @@ public class MatchesController : ControllerBase
             });
         }
 
-        if (homeScore < 0 || awayScore < 0)
+        if (homeScore is < 0 or > MaxScore ||
+            awayScore is < 0 or > MaxScore)
         {
             return BadRequest(new
             {
-                message = "Scores cannot be negative."
+                message =
+                    $"Scores must be between 0 and {MaxScore}."
             });
         }
 

@@ -8,6 +8,7 @@ using ChampionsLeagueSimulatorAPI.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace ChampionsLeagueSimulatorAPI.Controllers;
@@ -17,6 +18,8 @@ namespace ChampionsLeagueSimulatorAPI.Controllers;
 [Route("api/[controller]")]
 public class AccountController : ControllerBase
 {
+    private const int MinAdminPasswordLength = 12;
+
     private readonly AppDbContext _context;
     private readonly IPasswordHasher<User> _passwordHasher;
 
@@ -163,6 +166,7 @@ public class AccountController : ControllerBase
     // ==========================================
 
     [HttpPut("password")]
+    [EnableRateLimiting("account-password")]
     public async Task<IActionResult> ChangePassword(
         [FromBody] ChangeAccountPasswordRequest request,
         CancellationToken cancellationToken)
@@ -224,16 +228,34 @@ public class AccountController : ControllerBase
             });
         }
 
+        // Administrators keep the stricter minimum enforced
+        // by the admin settings endpoint.
+        if (user.Role == "Admin" &&
+            request.NewPassword.Length < MinAdminPasswordLength)
+        {
+            return BadRequest(new
+            {
+                message =
+                    "Administrator passwords must contain at least " +
+                    $"{MinAdminPasswordLength} characters."
+            });
+        }
+
         user.PasswordHash =
             _passwordHasher.HashPassword(
                 user,
                 request.NewPassword);
 
+        // Revoke every JWT issued before this change.
+        user.SecurityVersion++;
+
         await _context.SaveChangesAsync(cancellationToken);
 
         return Ok(new
         {
-            message = "Password updated successfully."
+            message =
+                "Password updated successfully. " +
+                "Please sign in again."
         });
     }
 }
@@ -260,6 +282,7 @@ public sealed class ChangeAccountPasswordRequest
 
     [Required]
     [MinLength(8)]
+    [MaxLength(128)]
     public string NewPassword { get; set; } = string.Empty;
 
     [Required]

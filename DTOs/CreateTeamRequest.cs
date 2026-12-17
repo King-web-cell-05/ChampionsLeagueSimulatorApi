@@ -21,8 +21,9 @@ public class CreateTeamRequest
     )]
     public decimal Coefficient { get; set; }
 
-    // Optional official football club logo
+    // Optional official football club logo.
+    // TeamsController validates it: an HTTPS URL, or the
+    // uploaded crest the club already has.
     [MaxLength(500, ErrorMessage = "Logo URL cannot exceed 500 characters.")]
-    [Url(ErrorMessage = "Please provide a valid logo URL.")]
     public string? LogoUrl { get; set; }
 }

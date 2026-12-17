@@ -77,18 +77,18 @@ public sealed class AdminUsersController : ControllerBase
                 });
             }
 
-            var pattern = $"%{EscapeLike(term)}%";
+            var pattern = LikePattern.Contains(term);
 
             query = query.Where(u =>
                 EF.Functions.ILike(
                     u.FullName,
                     pattern,
-                    "\\"
+                    LikePattern.Escape
                 ) ||
                 EF.Functions.ILike(
                     u.Email,
                     pattern,
-                    "\\"
+                    LikePattern.Escape
                 ));
         }
 
@@ -401,17 +401,5 @@ public sealed class AdminUsersController : ControllerBase
             ),
             out adminId
         );
-    }
-
-    // =====================================================
-    // HELPER: Escape PostgreSQL ILIKE wildcards
-    // =====================================================
-
-    private static string EscapeLike(string input)
-    {
-        return input
-            .Replace("\\", "\\\\")
-            .Replace("%", "\\%")
-            .Replace("_", "\\_");
     }
 }

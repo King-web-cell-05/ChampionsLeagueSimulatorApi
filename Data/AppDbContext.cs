@@ -145,6 +145,14 @@ public class AppDbContext : DbContext
             entity.Property(u => u.SecurityVersion)
                 .IsRequired()
                 .HasDefaultValue(1);
+
+            entity.Property(u => u.Role)
+                .HasDefaultValue("User");
+
+            entity.ToTable(table =>
+                table.HasCheckConstraint(
+                    "CK_Users_Role",
+                    "\"Role\" IN ('User', 'Admin')"));
         });
 
 

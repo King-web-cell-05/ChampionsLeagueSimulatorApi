@@ -36,12 +36,14 @@ public sealed class AdminCompetitionsController : ControllerBase
             if (term.Length > 150)
                 return BadRequest(new { message = "Search must not exceed 150 characters." });
 
+            var pattern = LikePattern.Contains(term);
+
             query = query.Where(c =>
-                EF.Functions.ILike(c.Name, $"%{term}%") ||
-                EF.Functions.ILike(c.Season, $"%{term}%") ||
+                EF.Functions.ILike(c.Name, pattern, LikePattern.Escape) ||
+                EF.Functions.ILike(c.Season, pattern, LikePattern.Escape) ||
                 (c.Owner != null &&
-                    (EF.Functions.ILike(c.Owner.FullName, $"%{term}%") ||
-                     EF.Functions.ILike(c.Owner.Email, $"%{term}%"))));
+                    (EF.Functions.ILike(c.Owner.FullName, pattern, LikePattern.Escape) ||
+                     EF.Functions.ILike(c.Owner.Email, pattern, LikePattern.Escape))));
         }
 
         var totalCount = await query.CountAsync(cancellationToken);

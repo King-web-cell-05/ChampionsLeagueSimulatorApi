@@ -9,6 +9,7 @@ using System.Text;
 using ChampionsLeagueSimulatorAPI.Data;
 using ChampionsLeagueSimulatorAPI.DTOs;
 using ChampionsLeagueSimulatorAPI.Entities;
+using ChampionsLeagueSimulatorAPI.Security;
 using ChampionsLeagueSimulatorAPI.Services;
 
 using Microsoft.AspNetCore.Authorization;
@@ -30,7 +31,15 @@ public class AuthController : ControllerBase
     private readonly IPasswordHasher<User> _passwordHasher;
     private readonly IConfiguration _configuration;
     private readonly BrevoEmailService _emailService;
+    private readonly LoginAttemptLimiter _loginAttempts;
     private readonly ILogger<AuthController> _logger;
+
+    // Verified when the email is unknown, so that response time
+    // does not reveal whether an account exists.
+    private static readonly string UnknownUserPasswordHash =
+        new PasswordHasher<User>().HashPassword(
+            new User(),
+            Guid.NewGuid().ToString());
 
     private static readonly TimeSpan CodeLifetime =
         TimeSpan.FromMinutes(10);
@@ -49,12 +58,14 @@ public class AuthController : ControllerBase
         IPasswordHasher<User> passwordHasher,
         IConfiguration configuration,
         BrevoEmailService emailService,
+        LoginAttemptLimiter loginAttempts,
         ILogger<AuthController> logger)
     {
         _context = context;
         _passwordHasher = passwordHasher;
         _configuration = configuration;
         _emailService = emailService;
+        _loginAttempts = loginAttempts;
         _logger = logger;
     }
 
@@ -421,6 +432,15 @@ public class AuthController : ControllerBase
     {
         var email = request.Email.Trim().ToLowerInvariant();
 
+        if (_loginAttempts.IsBlocked(email))
+        {
+            return StatusCode(429, new
+            {
+                message =
+                    "Too many failed login attempts. Please try again later."
+            });
+        }
+
         var user = await _context.Users
             .FirstOrDefaultAsync(
                 u => u.Email.ToLower() == email,
@@ -428,6 +448,13 @@ public class AuthController : ControllerBase
 
         if (user == null)
         {
+            _passwordHasher.VerifyHashedPassword(
+                new User(),
+                UnknownUserPasswordHash,
+                request.Password);
+
+            _loginAttempts.RecordFailure(email);
+
             return Unauthorized(new
             {
                 message = "Invalid email or password."
@@ -442,6 +469,8 @@ public class AuthController : ControllerBase
 
         if (passwordResult == PasswordVerificationResult.Failed)
         {
+            _loginAttempts.RecordFailure(email);
+
             return Unauthorized(new
             {
                 message = "Invalid email or password."

@@ -21,16 +21,21 @@ public class CompetitionService
                 ct.TeamId == teamId);
 
         if (entry == null)
-            throw new Exception("Team not found in this competition.");
+            throw new KeyNotFoundException("Team is not registered in this competition.");
 
-        _context.CompetitionTeams.Remove(entry);
-
-        // Remove all matches involving this team
         var matches = await _context.Matches
             .Where(m => m.CompetitionId == competitionId &&
                        (m.HomeTeamId == teamId || m.AwayTeamId == teamId))
             .ToListAsync();
 
+        // Completed results are never deleted as a side effect.
+        if (matches.Any(m => m.IsPlayed))
+            throw new InvalidOperationException(
+                "This club has completed matches and cannot be removed from the competition.");
+
+        _context.CompetitionTeams.Remove(entry);
+
+        // Remove the unplayed fixtures involving this team
         _context.Matches.RemoveRange(matches);
 
         await _context.SaveChangesAsync();

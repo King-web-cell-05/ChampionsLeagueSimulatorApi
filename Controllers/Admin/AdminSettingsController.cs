@@ -158,7 +158,7 @@ public sealed class AdminSettingsController : ControllerBase
 
     // PUT /api/admin/settings/password
     [HttpPut("password")]
-    [EnableRateLimiting("auth-login")]
+    [EnableRateLimiting("account-password")]
     public async Task<IActionResult> ChangePassword(
         [FromBody] ChangeAdminPasswordRequest request,
         CancellationToken cancellationToken)

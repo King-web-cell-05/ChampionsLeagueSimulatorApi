@@ -219,16 +219,6 @@ public class TeamsController : ControllerBase
         if (userId is null)
             return Unauthorized();
 
-        var validationError = ValidateTeamRequest(request);
-
-        if (validationError is not null)
-        {
-            return BadRequest(new
-            {
-                message = validationError
-            });
-        }
-
         // Never load another user's private team
         // for modification.
         var team = await _context.Teams
@@ -243,6 +233,18 @@ public class TeamsController : ControllerBase
             {
                 message =
                     "Editable team not found."
+            });
+        }
+
+        var validationError = ValidateTeamRequest(
+            request,
+            team.LogoUrl);
+
+        if (validationError is not null)
+        {
+            return BadRequest(new
+            {
+                message = validationError
             });
         }
 
@@ -474,7 +476,8 @@ public class TeamsController : ControllerBase
     // ==========================================
 
     private static string? ValidateTeamRequest(
-        CreateTeamRequest request)
+        CreateTeamRequest request,
+        string? currentLogoUrl = null)
     {
         if (request is null)
             return "Team information is required.";
@@ -497,11 +500,11 @@ public class TeamsController : ControllerBase
             return "Coefficient must be between 0 and 200.";
         }
 
-        if (!IsValidLogoUrl(request.LogoUrl))
+        if (!IsValidLogoUrl(request.LogoUrl, currentLogoUrl))
         {
             return
-                "Logo URL must be a valid HTTPS URL " +
-                "or a supported local logo path.";
+                "Logo URL must be a valid HTTPS URL. " +
+                "Use the crest upload for image files.";
         }
 
         return null;
@@ -557,7 +560,13 @@ public class TeamsController : ControllerBase
     // LOGO URL VALIDATION
     // ==========================================
 
-    private static bool IsValidLogoUrl(string? logoUrl)
+    // A local path is accepted only when it is the club's own
+    // current crest. Replacing a crest deletes the old file, so
+    // accepting any path would let a user point their club at
+    // another user's crest and delete it.
+    private static bool IsValidLogoUrl(
+        string? logoUrl,
+        string? currentLogoUrl)
     {
         if (string.IsNullOrWhiteSpace(logoUrl))
             return true;
@@ -568,14 +577,10 @@ public class TeamsController : ControllerBase
                 "/uploads/team-logos/",
                 StringComparison.Ordinal))
         {
-            var filename = value[
-                "/uploads/team-logos/".Length..];
-
-            return !string.IsNullOrWhiteSpace(filename) &&
-                   filename == Path.GetFileName(filename) &&
-                   !filename.Contains('\\') &&
-                   ImageTypes.ContainsKey(
-                       Path.GetExtension(filename));
+            return string.Equals(
+                value,
+                currentLogoUrl,
+                StringComparison.Ordinal);
         }
 
         return Uri.TryCreate(

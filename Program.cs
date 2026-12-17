@@ -1,14 +1,16 @@
 
+using ChampionsLeagueSimulatorAPI;
 using ChampionsLeagueSimulatorAPI.Data;
 using ChampionsLeagueSimulatorAPI.Entities;
+using ChampionsLeagueSimulatorAPI.Security;
 using ChampionsLeagueSimulatorAPI.Services;
 
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using Microsoft.OpenApi;
 
 using System.Globalization;
 using System.Security.Claims;
@@ -70,6 +72,9 @@ builder.Services.AddHttpContextAccessor();
 // ==========================================
 // APPLICATION SERVICES
 // ==========================================
+
+builder.Services.AddSingleton<ClientAddress>();
+builder.Services.AddSingleton<LoginAttemptLimiter>();
 
 builder.Services.AddScoped<TableService>();
 builder.Services.AddScoped<DrawService>();
@@ -144,6 +149,9 @@ builder.Services
 
                 RequireExpirationTime = true,
                 RequireSignedTokens = true,
+
+                ValidAlgorithms =
+                    new[] { SecurityAlgorithms.HmacSha256 },
 
                 ClockSkew = TimeSpan.FromMinutes(1),
 
@@ -223,7 +231,14 @@ builder.Services
 // AUTHORIZATION
 // ==========================================
 
-builder.Services.AddAuthorization();
+// Every endpoint requires a signed-in user unless it
+// explicitly opts out with [AllowAnonymous].
+builder.Services
+    .AddAuthorizationBuilder()
+    .SetFallbackPolicy(
+        new AuthorizationPolicyBuilder()
+            .RequireAuthenticatedUser()
+            .Build());
 
 // ==========================================
 // CORS CONFIGURATION
@@ -285,6 +300,38 @@ builder.Services.AddRateLimiter(options =>
     options.RejectionStatusCode =
         StatusCodes.Status429TooManyRequests;
 
+    // SIGNED-IN USERS: 300 requests per minute per account
+    options.GlobalLimiter =
+        PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        {
+            var userId = GetUserId(context);
+
+            return userId is null
+                ? RateLimitPartition.GetNoLimiter("anonymous")
+                : RateLimitPartition.GetFixedWindowLimiter(
+                    userId,
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 300,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+        });
+
+    // CHANGE PASSWORD: 5 requests per 15 minutes per account
+    options.AddPolicy("account-password", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: GetUserId(context) ??
+                GetClientPartition(context),
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(15),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+
     // LOGIN: 5 requests per minute
     options.AddPolicy("auth-login", context =>
         RateLimitPartition.GetFixedWindowLimiter(
@@ -338,14 +385,20 @@ builder.Services.AddRateLimiter(options =>
 // CLIENT RATE LIMIT PARTITION
 // ==========================================
 
-// Uses the direct connection IP.
-// Configure trusted forwarded headers separately
-// for your production reverse proxy.
+// Uses the address forwarded by the Next.js server when it
+// presents Proxy:SharedSecret, otherwise the connection IP.
 
 static string GetClientPartition(HttpContext context)
 {
-    return context.Connection.RemoteIpAddress?
-        .ToString() ?? "unknown";
+    return context.RequestServices
+        .GetRequiredService<ClientAddress>()
+        .GetPartitionKey(context);
+}
+
+static string? GetUserId(HttpContext context)
+{
+    return context.User.FindFirstValue(
+        ClaimTypes.NameIdentifier);
 }
 
 // ==========================================
@@ -358,55 +411,11 @@ builder.Services.AddHealthChecks();
 // SWAGGER CONFIGURATION
 // ==========================================
 
-builder.Services.AddEndpointsApiExplorer();
-
-builder.Services.AddSwaggerGen(options =>
+// Development only, so production never loads Swagger.
+if (builder.Environment.IsDevelopment())
 {
-    options.SwaggerDoc("v1", new OpenApiInfo
-    {
-        Title = "FootballSim API",
-
-        Version = "v1",
-
-        Description =
-            "FootballSim - UEFA Champions League " +
-            "Simulation and Competition Management API. " +
-            "Supports teams, competitions, league-phase " +
-            "fixtures, standings, knockout rounds, " +
-            "match simulation, and championship results."
-    });
-
-    // JWT BEARER SECURITY DEFINITION
-    options.AddSecurityDefinition(
-        JwtBearerDefaults.AuthenticationScheme,
-        new OpenApiSecurityScheme
-        {
-            Name = "Authorization",
-            Type = SecuritySchemeType.Http,
-            Scheme = "bearer",
-            BearerFormat = "JWT",
-            In = ParameterLocation.Header,
-
-            Description =
-                "Enter your JWT access token. " +
-                "Swagger will automatically add " +
-                "the Bearer prefix to requests."
-        });
-
-    // JWT SECURITY REQUIREMENT
-    options.AddSecurityRequirement(document =>
-        new OpenApiSecurityRequirement
-        {
-            {
-                new OpenApiSecuritySchemeReference(
-                    JwtBearerDefaults.AuthenticationScheme,
-                    document
-                ),
-
-                new List<string>()
-            }
-        });
-});
+    SwaggerSetup.AddServices(builder.Services);
+}
 
 // ==========================================
 // TEAM LOGO UPLOAD DIRECTORY
@@ -429,6 +438,17 @@ Directory.CreateDirectory(
 // ==========================================
 
 var app = builder.Build();
+
+// Resolve now so an invalid secret stops startup.
+if (!app.Services.GetRequiredService<ClientAddress>()
+        .IsProxyTrustConfigured &&
+    !app.Environment.IsDevelopment())
+{
+    app.Logger.LogWarning(
+        "{Setting} is not set. All visitors arriving through the " +
+        "frontend share one login and registration rate limit.",
+        ClientAddress.SecretSetting);
+}
 
 // ==========================================
 // GLOBAL EXCEPTION HANDLING
@@ -488,20 +508,7 @@ app.Use(async (context, next) =>
 
 if (app.Environment.IsDevelopment())
 {
-    app.UseSwagger();
-
-    app.UseSwaggerUI(options =>
-    {
-        options.SwaggerEndpoint(
-            "/swagger/v1/swagger.json",
-            "FootballSim API v1");
-
-        options.DocumentTitle =
-            "FootballSim API Documentation";
-
-        options.DisplayRequestDuration();
-        options.EnableDeepLinking();
-    });
+    SwaggerSetup.Use(app);
 }
 
 // ==========================================
@@ -532,16 +539,17 @@ app.UseRouting();
 app.UseCors("Frontend");
 
 // ==========================================
-// RATE LIMITING
-// ==========================================
-
-app.UseRateLimiter();
-
-// ==========================================
 // AUTHENTICATION
 // ==========================================
 
 app.UseAuthentication();
+
+// ==========================================
+// RATE LIMITING
+// ==========================================
+
+// Runs after authentication so limits can apply per account.
+app.UseRateLimiter();
 
 // ==========================================
 // AUTHORIZATION
@@ -553,7 +561,7 @@ app.UseAuthorization();
 // HEALTH CHECK ENDPOINT
 // ==========================================
 
-app.MapHealthChecks("/health");
+app.MapHealthChecks("/health").AllowAnonymous();
 
 // ==========================================
 // API CONTROLLERS

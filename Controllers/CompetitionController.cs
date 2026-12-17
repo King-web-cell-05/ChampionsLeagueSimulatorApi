@@ -213,10 +213,20 @@ public class CompetitionController : ControllerBase
             });
         }
 
-        // Keep the existing service behavior.
-        await _competitionService.RemoveTeamFromCompetition(
-            competitionId,
-            teamId);
+        try
+        {
+            await _competitionService.RemoveTeamFromCompetition(
+                competitionId,
+                teamId);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
 
         return Ok(new
         {

@@ -488,8 +488,10 @@ namespace ChampionsLeagueSimulatorApi.Migrations
 
                     b.Property<string>("Role")
                         .IsRequired()
+                        .ValueGeneratedOnAdd()
                         .HasMaxLength(20)
-                        .HasColumnType("character varying(20)");
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("User");
 
                     b.Property<int>("SecurityVersion")
                         .ValueGeneratedOnAdd()
@@ -504,7 +506,10 @@ namespace ChampionsLeagueSimulatorApi.Migrations
                     b.HasIndex("Email")
                         .IsUnique();
 
-                    b.ToTable("Users");
+                    b.ToTable("Users", t =>
+                        {
+                            t.HasCheckConstraint("CK_Users_Role", "\"Role\" IN ('User', 'Admin')");
+                        });
                 });
 
             modelBuilder.Entity("ChampionsLeagueSimulatorAPI.Entities.Competition", b =>
